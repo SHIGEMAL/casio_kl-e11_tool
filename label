@@ -1,0 +1,85 @@
+#!/bin/bash
+set -euo pipefail
+
+PEGG="${PEGG:-pegg}"
+XBM2CRW="${XBM2CRW:-$HOME/pegg/scripts/xbm2crw}"
+HEAD_DOTS=64
+TAPE=18
+DENSITY=3
+MARGIN=8
+POINTSIZE=64
+FONT="$(fc-match -f '%{file}\n' 'Noto Sans CJK JP' | head -1)"
+
+usage() {
+  cat <<'EOF'
+Usage: label [-t tape] [-d density] [-m margin] [-f font] "text"
+  -t mm    tape width: 3.5, 6, 9, 12, 18 (default 18)
+  -d n     density: 0..4 (default 3)
+  -m dots  leading/trailing margin in dots (default 8 each side)
+  -f font  ImageMagick font name or font-file path
+EOF
+  exit 1
+}
+
+while getopts "t:d:m:f:" opt; do
+  case "$opt" in
+    t) TAPE="$OPTARG" ;;
+    d) DENSITY="$OPTARG" ;;
+    m) MARGIN="$OPTARG" ;;
+    f) FONT="$OPTARG" ;;
+    *) usage ;;
+  esac
+done
+shift $((OPTIND - 1))
+[ "$#" -ge 1 ] || usage
+TEXT="$*"
+
+case "$DENSITY" in 0|1|2|3|4) ;; *) echo "Error: density must be 0..4" >&2; exit 1;; esac
+case "$MARGIN" in ''|*[!0-9]*) echo "Error: margin must be a non-negative integer" >&2; exit 1;; esac
+
+case "$TAPE" in
+  3.5) PRINT_DOTS=16 ;;
+  6)   PRINT_DOTS=31 ;;
+  9)   PRINT_DOTS=55 ;;
+  12|18) PRINT_DOTS=60 ;;
+  *) echo "Error: tape width must be 3.5, 6, 9, 12 or 18 mm" >&2; exit 1;;
+esac
+
+command -v "$PEGG" >/dev/null 2>&1 || { echo "Error: pegg not found in PATH" >&2; exit 1; }
+[ -x "$XBM2CRW" ] || { echo "Error: xbm2crw not found: $XBM2CRW" >&2; exit 1; }
+[ -n "$FONT" ] || { echo "Error: no usable font found" >&2; exit 1; }
+
+TMPDIR=$(mktemp -d)
+trap 'rm -rf "$TMPDIR"' EXIT
+TEXTIMG="$TMPDIR/text.png"
+ROTATED="$TMPDIR/rotated.png"
+CANVAS="$TMPDIR/canvas.png"
+XBM="$TMPDIR/label.xbm"
+CRW="$XBM.crw"
+
+convert -background white -fill black -font "$FONT" -encoding UTF-8 \
+  -pointsize "$POINTSIZE" label:"$TEXT" -trim +repage "$TEXTIMG"
+
+convert "$TEXTIMG" -rotate 90 -resize "${PRINT_DOTS}x" \
+  -background white -alpha remove -alpha off -threshold 50% "$ROTATED"
+
+TEXT_LENGTH=$(identify -format '%h' "$ROTATED")
+[ -n "$TEXT_LENGTH" ] && [ "$TEXT_LENGTH" -gt 0 ] || { echo "Error: invalid rendered length" >&2; exit 1; }
+
+convert "$ROTATED" -gravity center -background white \
+  -extent "${HEAD_DOTS}x${TEXT_LENGTH}" "$CANVAS"
+
+TOTAL_LENGTH=$((TEXT_LENGTH + MARGIN * 2))
+convert "$CANVAS" -gravity center -background white \
+  -extent "${HEAD_DOTS}x${TOTAL_LENGTH}" -threshold 50% "$XBM"
+
+XBM_LENGTH=$(sed -n 's/^#define .*_height \([0-9][0-9]*\)$/\1/p' "$XBM")
+[ -n "$XBM_LENGTH" ] || { echo "Error: cannot determine XBM length" >&2; exit 1; }
+
+printf 'CASIO KL-E11\nText         : %s\nTape         : %s mm\nText height  : %s dots\nMargin       : %s dots each side\nTotal length : %s dots\nDensity      : %s\n' \
+  "$TEXT" "$TAPE" "$PRINT_DOTS" "$MARGIN" "$XBM_LENGTH" "$DENSITY"
+
+"$XBM2CRW" "$XBM"
+[ -f "$CRW" ] || { echo "Error: xbm2crw failed" >&2; exit 1; }
+
+"$PEGG" "-d${DENSITY}" "-w${XBM_LENGTH}" "$CRW"
