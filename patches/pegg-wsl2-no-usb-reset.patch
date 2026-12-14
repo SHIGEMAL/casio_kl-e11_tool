@@ -1,0 +1,18 @@
+diff --git a/pegg/pegg.c b/pegg/pegg.c
+--- a/pegg/pegg.c
++++ b/pegg/pegg.c
+@@ -203,7 +203,13 @@ int close_printer()
+ { /* Closes the Printer */
+
+ 	usb_release_interface(_eggprinter, _interfacenumber);
+-	usb_reset(_eggprinter); /* This reset is due to some problems with users of SuSe Linux */
++	/*
++	 * Disabled for WSL2 + usbipd-win + KL-E11.
++	 * On the tested system, resetting the USB device here made the next
++	 * invocation intermittently unable to reconnect.  Releasing the
++	 * interface and closing the handle is sufficient for this setup.
++	 */
++	/* usb_reset(_eggprinter); */
+ 	usb_close(_eggprinter);
+ 	printf("Printer closed. \n\n");
+ 	return 0;
